@@ -37,11 +37,15 @@ export async function syncRoutes(fastify: FastifyInstance) {
 
     let totalSynced = 0;
     let totalUpdated = 0;
+    let totalDeleted = 0;
     let newDraftsGenerated = 0;
 
     for (const loc of locations) {
       const refreshToken = loc.googleConnection?.encryptedRefreshToken || 'mock-token';
       const newlyCreatedUnreplied: { id: string; rating: number; reviewText: string | null; reviewerDisplayName: string | null; reviewCreatedAt: Date }[] = [];
+      const seenResourceNames = new Set<string>();
+      const maxPages = 200;
+      let hitPageCap = false;
 
       // 1. Fetch reviews using page streaming, 150ms delay between pages, and incremental early-exit
       await client.fetchReviews(
@@ -51,11 +55,18 @@ export async function syncRoutes(fastify: FastifyInstance) {
         {
           delayMs: 150, // Throttle to safely avoid Google 429 quota exhaustion
           pageSize: 50, // Google maximum
+          maxPages,
           onPage: async (pageReviews, pageIndex) => {
             if (pageReviews.length === 0) return false;
+            if (pageIndex >= maxPages) hitPageCap = true;
 
             // Batch query all existing reviews for this page in 1 single DB query
             const resourceNames = pageReviews.map(r => r.googleReviewResourceName);
+            if (fullSync) {
+              for (const name of resourceNames) {
+                seenResourceNames.add(name);
+              }
+            }
             const existingList = await prisma.review.findMany({
               where: {
                 businessLocationId: loc.id,
@@ -147,6 +158,20 @@ export async function syncRoutes(fastify: FastifyInstance) {
           }
         }
       );
+
+      // Prune reviews deleted/removed on Google when a complete fullSync succeeds
+      if (fullSync && !hitPageCap && seenResourceNames.size > 0) {
+        const pruned = await prisma.review.deleteMany({
+          where: {
+            businessLocationId: loc.id,
+            googleReviewResourceName: { notIn: Array.from(seenResourceNames) }
+          }
+        });
+        if (pruned.count > 0) {
+          totalDeleted += pruned.count;
+          fastify.log.info(`[Sync] Pruned ${pruned.count} reviews no longer present on Google for location ${loc.id}.`);
+        }
+      }
 
       // 2. Gather existing replies as style context for AI drafts
       const repliedReviews = await prisma.review.findMany({
@@ -248,7 +273,7 @@ export async function syncRoutes(fastify: FastifyInstance) {
         actorUserId: auth.userId,
         action: 'REVIEWS_SYNCED',
         resourceType: 'REVIEW',
-        metadataJson: { totalSynced, totalUpdated, newDraftsGenerated }
+        metadataJson: { totalSynced, totalUpdated, totalDeleted, fullSync, newDraftsGenerated }
       }
     });
 
@@ -256,8 +281,9 @@ export async function syncRoutes(fastify: FastifyInstance) {
       success: true,
       totalSynced,
       totalUpdated,
+      totalDeleted,
       newDraftsGenerated,
-      message: `Synchronized ${totalSynced} new reviews and updated ${totalUpdated}. Generated ${newDraftsGenerated} AI drafts.`
+      message: `Synchronized ${totalSynced} new reviews, updated ${totalUpdated}${totalDeleted > 0 ? `, removed ${totalDeleted} deleted on Google` : ''}. Generated ${newDraftsGenerated} AI drafts.`
     });
   });
 }

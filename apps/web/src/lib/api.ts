@@ -231,10 +231,10 @@ export class ApiClient {
     });
   }
 
-  public static async syncReviews(locationId?: string) {
+  public static async syncReviews(locationId?: string, fullSync = false) {
     return this.request('/api/v1/sync', {
       method: 'POST',
-      body: JSON.stringify({ locationId })
+      body: JSON.stringify({ locationId, fullSync })
     });
   }
 

@@ -100,15 +100,16 @@ export function LocationsView({ selectedLocationId = 'ALL', onLocationsChanged }
     }
   };
 
-  const handleSyncSingleLocation = async (locId: string, locName: string) => {
+  const handleSyncSingleLocation = async (locId: string, locName: string, fullSync = false) => {
     setSyncingLocationId(locId);
     try {
-      const syncRes = await ApiClient.syncReviews(locId);
+      const syncRes = await ApiClient.syncReviews(locId, fullSync);
       await loadData();
       if (onLocationsChanged) onLocationsChanged();
+      const deletedPart = syncRes.totalDeleted > 0 ? `, ${syncRes.totalDeleted} removed` : '';
       setBannerNotice({
         type: 'success',
-        message: `Synced "${locName}" — ${syncRes.totalSynced || 0} new reviews fetched from Google.`
+        message: `${fullSync ? 'Full synced' : 'Synced'} "${locName}" — ${syncRes.totalSynced || 0} new, ${syncRes.totalUpdated || 0} updated${deletedPart}.`
       });
     } catch (err: any) {
       setBannerNotice({
@@ -387,13 +388,21 @@ export function LocationsView({ selectedLocationId = 'ALL', onLocationsChanged }
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <button
-                      onClick={() => handleSyncSingleLocation(loc.id, loc.displayName)}
+                      onClick={() => handleSyncSingleLocation(loc.id, loc.displayName, false)}
                       disabled={syncingLocationId === loc.id}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition cursor-pointer disabled:opacity-50"
-                      title="Sync reviews for this location"
+                      title="Quick incremental sync for new reviews"
                     >
                       <RefreshCw className={`w-3 h-3 ${syncingLocationId === loc.id ? 'animate-spin' : ''}`} />
                       <span>{syncingLocationId === loc.id ? 'Syncing...' : 'Sync'}</span>
+                    </button>
+                    <button
+                      onClick={() => handleSyncSingleLocation(loc.id, loc.displayName, true)}
+                      disabled={syncingLocationId === loc.id}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer disabled:opacity-50"
+                      title="Full sync across all pages and prune reviews deleted on Google"
+                    >
+                      <span>Full Sync</span>
                     </button>
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                       <CheckCircle2 className="w-3 h-3" /> Live
