@@ -374,7 +374,7 @@ export async function reviewRoutes(fastify: FastifyInstance) {
   });
 
   // Submit feedback on a draft & optionally extract candidate rule
-  fastify.post('/:id/feedback', async (request, reply) => {
+  const handleSubmitFeedback = async (request: any, reply: any) => {
     const auth = request.auth!;
     const parseResult = feedbackSchema.safeParse(request.body);
 
@@ -416,29 +416,33 @@ export async function reviewRoutes(fastify: FastifyInstance) {
 
     // Continuous learning pipeline (Module E & Section 6 of PRD)
     if (teachAI) {
-      const aiProvider = getAIProvider();
-      const extracted = await aiProvider.extractCandidatePreference({
-        feedbackCategory: category,
-        feedbackText,
-        originalGeneratedText: draft.generatedText,
-        finalEditedText: correctedText || draft.finalText,
-        rating: draft.review.rating,
-        businessName: draft.organization.name
-      });
-
-      if (extracted) {
-        // Create candidate preference for user confirmation
-        candidatePreference = await prisma.aiPreference.create({
-          data: {
-            organizationId: auth.organizationId,
-            businessLocationId: scope === 'LOCATION' ? draft.review.businessLocationId : null,
-            ruleText: extracted.ruleText,
-            ruleCategory: extracted.ruleCategory,
-            sourceFeedbackId: feedback.id,
-            status: 'AWAITING_CONFIRMATION',
-            createdBy: auth.userId
-          }
+      try {
+        const aiProvider = getAIProvider();
+        const extracted = await aiProvider.extractCandidatePreference({
+          feedbackCategory: category,
+          feedbackText,
+          originalGeneratedText: draft.generatedText,
+          finalEditedText: correctedText || draft.finalText,
+          rating: draft.review.rating,
+          businessName: draft.organization.name
         });
+
+        if (extracted) {
+          // Create candidate preference for user confirmation
+          candidatePreference = await prisma.aiPreference.create({
+            data: {
+              organizationId: auth.organizationId,
+              businessLocationId: scope === 'LOCATION' ? draft.review.businessLocationId : null,
+              ruleText: extracted.ruleText,
+              ruleCategory: extracted.ruleCategory,
+              sourceFeedbackId: feedback.id,
+              status: 'AWAITING_CONFIRMATION',
+              createdBy: auth.userId
+            }
+          });
+        }
+      } catch (err: any) {
+        fastify.log.warn(`[Feedback] Candidate preference extraction failed for feedback ${feedback.id}: ${err?.message || err}`);
       }
     }
 
@@ -447,7 +451,10 @@ export async function reviewRoutes(fastify: FastifyInstance) {
       feedbackId: feedback.id,
       candidatePreference
     });
-  });
+  };
+
+  fastify.post('/feedback', handleSubmitFeedback);
+  fastify.post('/:id/feedback', handleSubmitFeedback);
 
   // Fast Thumbs-Up / Thumbs-Down rating on a draft
   fastify.post('/quick-rate', async (request, reply) => {
