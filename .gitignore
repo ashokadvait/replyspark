@@ -38,3 +38,5 @@ prisma/*.db
 
 #documents
 docs/
+.vercel
+.env*
